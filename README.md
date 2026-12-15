@@ -1,66 +1,37 @@
 # Home Assistant Audit Toolkit
 
-[![CI](https://github.com/Yurii201811/home-assistant-audit-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/Yurii201811/home-assistant-audit-toolkit/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CI](https://github.com/Yurii201811/home-assistant-audit-toolkit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yurii201811/home-assistant-audit-toolkit/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2563eb.svg)](pyproject.toml)
+[![License MIT](https://img.shields.io/badge/license-MIT-287a50.svg)](LICENSE)
 
-Read-only source-bundle tooling for Home Assistant audits, validation, and
-upload-safe AI review packs.
+Inspect a Home Assistant audit bundle offline, preview the files selected for sharing and
+verify the exported copy. The toolkit works on files you already collected and never connects
+to your live home.
 
-Home Assistant Audit Toolkit helps operators keep a clean boundary between live
-smart-home state, generated audit evidence, and the small subset of files that
-are safe to share with an assistant or teammate. It grew from a real audit
-workflow, but this repository contains only generic code, fake sample data, and
-public-safe documentation.
+[Try the demo](#quick-demo) · [Sample bundle](sample_data/example_bundle) · [Workflow guide](docs/workflow.md) · [Privacy](docs/privacy.md)
 
-## What It Does
+| Step | Result with the included sample |
+| --- | --- |
+| Validate the source | Passed with no warnings |
+| Preview the export | 9 files selected, no files written |
+| Create the export | 9 copies, a README and an export manifest |
+| Verify the exported folder | Passed with no warnings |
 
-- Builds a machine-readable source registry for a Home Assistant audit bundle.
-- Marks files by source type, privacy level, record count, and upload safety.
-- Validates bundle structure, JSON/CSV record counts, export manifests, and
-  obvious secret patterns.
-- Detects missing, modified, symlinked, or structurally unexpected files in a
-  completed safe export.
-- Preflights canonical-bundle paths, raw-file exclusion, obvious secret
-  patterns, and output location before creating an export.
-- Creates a flat upload-safe export pack from normalized files and reports.
-- Refuses raw evidence files in safe exports by default.
-- Runs entirely read-only against bundle files.
+## Quick demo
 
-It does not edit Home Assistant, rename entities, change automations, touch
-`.storage`, or call live services.
-
-## Project Signals
-
-- Public-safe sample bundle with fake Home Assistant data.
-- Tested registry, export, validation, and secret-scan workflow.
-- CI checks Python 3.11 and 3.12.
-- Explicit privacy and security docs for assistant-upload boundaries.
-- MIT licensed and designed as a focused CLI, not a private config dump.
-
-## Why This Exists
-
-Home Assistant investigations often produce a pile of raw API responses,
-normalized tables, reports, screenshots, and notes. Without a source registry,
-future agents or humans can accidentally:
-
-- cite stale reports instead of current normalized evidence
-- upload raw/private data when a smaller safe pack was enough
-- treat generated reports as live truth
-- miss partial collection warnings
-- lose track of which bundle is canonical
-
-This toolkit makes those boundaries explicit.
-
-## Install
+Use Python 3.11 or later. These commands use a macOS or Linux shell and the bundled fictional home.
 
 ```bash
-python3 -m pip install -e ".[dev]"
+git clone https://github.com/Yurii201811/home-assistant-audit-toolkit.git
+cd home-assistant-audit-toolkit
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
 
-## Quick Demo
+### 1. Index and validate the sample
 
-Build a source registry from the included fake bundle:
+The registry records each file’s source, privacy level, size or record count, and export eligibility.
 
 ```bash
 ha-audit-toolkit build-registry \
@@ -69,15 +40,13 @@ ha-audit-toolkit build-registry \
   --output sample_data/current_manifest.json
 ```
 
-Validate the source bundle:
-
 ```bash
 ha-audit-toolkit validate \
   --root sample_data \
   --manifest sample_data/current_manifest.json
 ```
 
-Preview the exact safe-export copy plan without writing anything:
+### 2. Preview which files will be shared
 
 ```bash
 ha-audit-toolkit export-safe \
@@ -87,7 +56,14 @@ ha-audit-toolkit export-safe \
   --dry-run
 ```
 
-Create the upload-safe export:
+Compare the preview with the [normalized files](sample_data/example_bundle/normalized).
+The sample excludes `entities.json` and `devices.json`. The selected files can still contain
+names, areas or other private details. **Review them before sharing.**
+
+### 3. Create and verify a copy
+
+Use a dedicated output folder. By default, the export command clears existing files
+in that folder after preflight. The source bundle stays unchanged.
 
 ```bash
 ha-audit-toolkit export-safe \
@@ -96,13 +72,6 @@ ha-audit-toolkit export-safe \
   --output exports/example_current
 ```
 
-`export-safe` fails before creating, cleaning, or copying into the destination
-if an upload-safe entry escapes the canonical bundle, resolves through a
-symlink outside it, points at raw evidence, or matches a configured secret
-pattern.
-
-Validate the completed export:
-
 ```bash
 ha-audit-toolkit validate \
   --root sample_data \
@@ -110,23 +79,28 @@ ha-audit-toolkit validate \
   --export-dir exports/example_current
 ```
 
-Completed exports record SHA-256 hashes for every copied file and the generated
-README. Validation fails closed if those files are missing, modified, replaced
-by symlinks, or joined by nested directories. These hashes detect accidental
-drift; they are not signatures and do not prove who created the pack.
-
-## CLI Commands
+The final validation should print the following result.
 
 ```text
-ha-audit-toolkit build-registry
-ha-audit-toolkit export-safe
-ha-audit-toolkit validate
-ha-audit-toolkit scan-secrets
+PASS Home Assistant audit bundle validation
+Warnings: none
 ```
 
-## Bundle Layout
+Open `exports/example_current/README.md` for the included files and
+`safe_export_manifest.json` in the same directory for their checksums.
 
-The expected bundle shape is:
+## What the checks cover
+
+- The registry and validator check structure, file locations and JSON or CSV record counts.
+- The export preview checks that selected paths stay within the bundle, excludes raw evidence by default and checks for configured secret patterns.
+- The final validation checks the copied files and generated README against SHA-256 hashes. It also reports missing or unexpected files, symlinks and nested folders.
+
+Checksums help detect changes after export. They cannot identify who created the copy or establish that its contents are suitable for publication.
+
+[Architecture](docs/architecture.md) · [Privacy and export safety](docs/privacy.md) · [Roadmap](docs/roadmap.md)
+
+<details>
+<summary>Expected audit bundle layout</summary>
 
 ```text
 ha_audit_YYYYMMDD_HHMMSS/
@@ -146,37 +120,23 @@ ha_audit_YYYYMMDD_HHMMSS/
     09_recommendations.md
 ```
 
-The toolkit is intentionally tolerant: it reports missing files clearly instead
-of pretending every collector produces the same sections.
+A collector may produce fewer sections. Check validation messages for missing files.
 
-## Privacy Model
+</details>
 
-Raw Home Assistant exports can contain names, rooms, entities, device metadata,
-state history, URLs, and tokens in logs. This project treats:
+## Working with your own bundle
 
-- `raw/` as high sensitivity and not export-safe
-- `normalized/` as medium sensitivity by default
-- `reports/` and index metadata as lower sensitivity after review
-- the generated safe export as the only folder intended for assistant upload
+Use the [workflow guide](docs/workflow.md) to select a bundle and output directory.
+The four commands are `build-registry`, `validate`, `export-safe` and `scan-secrets`.
+Run `ha-audit-toolkit --help` for options. Live collection is outside this toolkit’s scope.
 
-You should still review exports before uploading them anywhere.
+## Development
 
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Privacy and export safety](docs/privacy.md)
-- [Workflow guide](docs/workflow.md)
-- [Roadmap](docs/roadmap.md)
-- [Changelog](CHANGELOG.md)
-
-## Checks
+From the repository root with the virtual environment active, run the same checks as [CI](.github/workflows/ci.yml) on Python 3.11–3.14.
 
 ```bash
-python3 -m pytest
-python3 -m compileall src tests
+python -m pytest
+python -m compileall -q src tests
 ```
 
-## Project Status
-
-MVP. The core registry/export/validation workflow is usable, but live collection
-is intentionally out of scope for this public repo.
+[Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
