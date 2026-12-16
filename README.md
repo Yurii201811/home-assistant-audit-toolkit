@@ -91,9 +91,11 @@ Open `exports/example_current/README.md` for the included files and
 
 ## What the checks cover
 
-- The registry and validator check structure, file locations and JSON or CSV record counts.
+- The registry and validator check structure, file locations and JSON or CSV record counts. When a JSON file includes a record list and a declared count, the numbers must agree.
 - The export preview checks that selected paths stay within the bundle, excludes raw evidence by default and checks for configured secret patterns.
-- The final validation checks the copied files and generated README against SHA-256 hashes. It also reports missing or unexpected files, symlinks and nested folders.
+- The final validation checks the copied files and generated README against SHA-256 hashes. It also checks each copy against the current source and flags files added to or removed from the registry selection. It reports missing or unexpected files, symlinks and nested folders.
+
+**If validation reports an outdated copy**, review the source changes, rebuild the registry and preview a fresh export in a new folder. Keep the previous folder until you have verified the replacement.
 
 Checksums help detect changes after export. They cannot identify who created the copy or establish that its contents are suitable for publication.
 

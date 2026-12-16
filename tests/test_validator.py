@@ -141,3 +141,123 @@ def test_validate_export_rejects_unicode_equivalent_copied_names(tmp_path: Path)
 
     assert not result.ok
     assert any("after case and Unicode normalization" in error for error in result.errors)
+
+def test_validate_checks_the_payload_even_when_the_declared_count_is_unchanged(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    manifest = build_registry(tmp_path, bundle.name)
+    entities = bundle / "normalized" / "entities.json"
+    entities.write_text('{"record_count":0,"records":[{"name":"sample"}]}', encoding="utf-8")
+
+    result = validate_bundle(tmp_path, manifest)
+
+    assert not result.ok
+    assert any("entities.json" in error and "record_count" in error for error in result.errors)
+
+
+def test_validate_rejects_a_lost_record_collection(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    manifest = build_registry(tmp_path, bundle.name)
+    (bundle / "normalized" / "entities.json").write_text("{}", encoding="utf-8")
+
+    result = validate_bundle(tmp_path, manifest)
+
+    assert not result.ok
+    assert any("entities.json" in error and "count" in error for error in result.errors)
+
+
+def test_validate_export_detects_a_revised_source_even_if_sizes_match(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    source = bundle / "reports" / "00_executive_summary.md"
+    source.write_text("Monday", encoding="utf-8")
+    manifest = build_registry(tmp_path, bundle.name)
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, manifest, output)
+    source.write_text("Friday", encoding="utf-8")
+
+    result = validate_bundle(tmp_path, manifest, export_dir=output)
+
+    assert not result.ok
+    assert any("00_executive_summary.md" in error and "current source" in error for error in result.errors)
+    assert (output / source.name).read_text(encoding="utf-8") == "Monday"
+    assert source.read_text(encoding="utf-8") == "Friday"
+    refreshed = tmp_path / "refreshed"
+    export_safe_pack(tmp_path, manifest, refreshed)
+    assert validate_bundle(tmp_path, manifest, export_dir=refreshed).ok
+
+
+def test_validate_export_checks_both_directions_of_selection_changes(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    only_summary = build_registry(tmp_path, bundle.name, safe_names={"00_executive_summary.md"})
+    only_progress = build_registry(tmp_path, bundle.name, safe_names={"progress.json"})
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, only_summary, output)
+
+    result = validate_bundle(tmp_path, only_progress, export_dir=output)
+
+    assert not result.ok
+    assert "Export includes a file no longer selected: 00_executive_summary.md" in result.errors
+    assert "Export lacks a currently selected file: progress.json" in result.errors
+
+
+def test_validate_nested_bundle_preserves_source_mapping_for_flat_names(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path / "history")
+    second = bundle / "supplement" / "00_executive_summary.md"
+    second.parent.mkdir()
+    second.write_text("Other summary", encoding="utf-8")
+    name = f"history/{bundle.name}"
+    manifest = build_registry(tmp_path, name)
+    assert manifest["current_canonical_bundle"] == name
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, manifest, output)
+    assert validate_bundle(tmp_path, manifest, export_dir=output).ok
+
+    second.write_text("Updated", encoding="utf-8")
+    result = validate_bundle(tmp_path, manifest, export_dir=output)
+
+    assert not result.ok
+    assert any("supplement__00_executive_summary.md" in error for error in result.errors)
+
+
+def test_validate_reports_removed_source_without_changing_export(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    manifest = build_registry(tmp_path, bundle.name)
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, manifest, output)
+    source = bundle / "reports" / "00_executive_summary.md"
+    source.rename(source.with_suffix(".old"))
+
+    result = validate_bundle(tmp_path, manifest, export_dir=output)
+
+    assert not result.ok
+    assert any("Cannot verify the current export plan" in error for error in result.errors)
+    assert (output / source.name).is_file()
+
+
+def test_validate_export_rejects_a_link_as_the_export_directory(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    manifest = build_registry(tmp_path, bundle.name)
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, manifest, output)
+    alias = tmp_path / "latest"
+    alias.symlink_to(output, target_is_directory=True)
+
+    result = validate_bundle(tmp_path, manifest, export_dir=alias)
+
+    assert not result.ok
+    assert "The export directory cannot be a symlink." in result.errors
+
+
+def test_unresolvable_source_does_not_stop_export_checks(tmp_path: Path) -> None:
+    bundle = create_minimal_bundle(tmp_path)
+    manifest = build_registry(tmp_path, bundle.name)
+    output = tmp_path / "export"
+    export_safe_pack(tmp_path, manifest, output)
+    source = bundle / "reports" / "00_executive_summary.md"
+    source.rename(source.with_suffix(".old"))
+    source.symlink_to(source.name)
+    (output / "README.md").write_text("Changed", encoding="utf-8")
+
+    result = validate_bundle(tmp_path, manifest, export_dir=output)
+
+    assert any("Cannot verify the current export plan" in error for error in result.errors)
+    assert "Export SHA-256 mismatch for: README.md" in result.errors

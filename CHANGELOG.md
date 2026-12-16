@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+- Check the selected files in an export against the current registry and source
+  contents, including reports that changed without changing size.
+- Reject contradictory JSON record counts and report missing counts.
+- Preserve nested bundle paths and honor an explicitly empty export selection.
+
 ## 0.2.0 - 2026-11-21
 
 - Upgraded safe-export manifests to schema version 2 with SHA-256 integrity

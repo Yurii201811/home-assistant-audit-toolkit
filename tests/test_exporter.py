@@ -195,7 +195,7 @@ def test_preflight_rejects_output_that_contains_nested_bundle(tmp_path: Path) ->
     root = tmp_path / "workspace"
     bundle = create_bundle(root / "bundles")
     manifest = build_registry(root, f"bundles/{bundle.name}")
-    manifest["current_canonical_bundle"] = f"bundles/{bundle.name}"
+    assert manifest["current_canonical_bundle"] == f"bundles/{bundle.name}"
     source = bundle / "normalized" / "system_snapshot.json"
 
     with pytest.raises(UnsafeExportError, match="overlap the canonical source bundle"):

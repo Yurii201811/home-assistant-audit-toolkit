@@ -57,11 +57,15 @@ def safe_to_upload(rel: str, safe_names: set[str]) -> bool:
 
 def file_entry(root: Path, bundle: Path, file_path: Path, safe_names: set[str]) -> dict[str, Any]:
     rel = file_path.relative_to(bundle).as_posix()
+    try:
+        count = record_count(file_path)
+    except ValueError as exc:
+        raise ValueError(f"Cannot index {rel}: {exc}") from exc
     return {
         "path": file_path.relative_to(root).as_posix(),
         "bundle_relative_path": rel,
         "source_type": source_type(rel),
-        "record_count": record_count(file_path),
+        "record_count": count,
         "safe_to_upload": safe_to_upload(rel, safe_names),
         "privacy_sensitivity": privacy_sensitivity(rel),
         "size_bytes": file_path.stat().st_size,
@@ -89,12 +93,18 @@ def build_registry(
 ) -> dict[str, Any]:
     root = root.resolve()
     bundle = (root / bundle_name).resolve()
+    if bundle == root or not bundle.is_relative_to(root):
+        raise ValueError("Choose a bundle directory inside the audit workspace.")
     if not bundle.exists() or not bundle.is_dir():
         raise FileNotFoundError(f"Bundle does not exist: {bundle}")
-    safe_names = safe_names or DEFAULT_SAFE_EXPORT_NAMES
+    if safe_names is None:
+        safe_names = DEFAULT_SAFE_EXPORT_NAMES
     progress = read_json(bundle / "index" / "progress.json", {})
     system = read_json(bundle / "normalized" / "system_snapshot.json", {})
-    snapshot = (system.get("records") or [{}])[0] if isinstance(system, dict) else {}
+    records = system.get("records", []) if isinstance(system, dict) else []
+    if not isinstance(records, list) or (records and not isinstance(records[0], dict)):
+        raise ValueError("Cannot index normalized/system_snapshot.json: expected records to list objects.")
+    snapshot = records[0] if records else {}
     files = [
         file_entry(root, bundle, file_path, safe_names)
         for file_path in sorted(bundle.rglob("*"))
@@ -105,7 +115,7 @@ def build_registry(
         "generated_at": utc_now(),
         "root": ".",
         "root_note": "Paths in this manifest are relative to the audit workspace root.",
-        "current_canonical_bundle": bundle.name,
+        "current_canonical_bundle": bundle.relative_to(root).as_posix(),
         "current_bundle_generated_at": progress.get("generated_at"),
         "completeness_verdict": progress.get("completeness_verdict"),
         "home_assistant_version": snapshot.get("home_assistant_version"),

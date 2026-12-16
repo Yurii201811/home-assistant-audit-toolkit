@@ -32,15 +32,23 @@ def csv_record_count(path: Path) -> int:
 
 
 def json_record_count(payload: Any) -> int | None:
-    if isinstance(payload, dict) and isinstance(payload.get("record_count"), int):
-        return payload["record_count"]
-    if isinstance(payload, dict) and isinstance(payload.get("records"), list):
-        return len(payload["records"])
-    if isinstance(payload, dict) and isinstance(payload.get("files"), list):
-        return len(payload["files"])
     if isinstance(payload, list):
         return len(payload)
-    return None
+    if not isinstance(payload, dict):
+        return None
+    declared = payload.get("record_count")
+    if declared is not None and (type(declared) is not int or declared < 0):
+        raise ValueError("record_count must be a nonnegative integer.")
+    if "records" in payload and declared is not None and not isinstance(payload["records"], list):
+        raise ValueError("record_count requires a list when records is present.")
+    for field in ("records", "files"):
+        if isinstance(payload.get(field), list):
+            actual = len(payload[field])
+            if declared is not None and declared != actual:
+                raise ValueError(f"record_count is {declared}, but the {field} list has {actual}.")
+            return actual
+    # Some collectors only provide a count, with no list to check against.
+    return declared
 
 
 def record_count(path: Path) -> int | None:

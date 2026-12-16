@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .exporter import RESERVED_EXPORT_NAME_KEYS, export_name_key
+from .exporter import RESERVED_EXPORT_NAME_KEYS, UnsafeExportError, export_name_key, plan_safe_pack
 from .io import read_json, record_count, sha256_file
 from .secret_scan import scan_file
 
@@ -51,7 +51,7 @@ def validate_bundle(root: Path, manifest: dict[str, Any], *, export_dir: Path | 
             result.errors.append(f"Missing required file: {bundle_name}/{rel}")
 
     progress = read_json(bundle / "index" / "progress.json", {})
-    if progress.get("bundle_dir") and progress.get("bundle_dir") != bundle_name:
+    if progress.get("bundle_dir") and progress["bundle_dir"] not in (bundle_name, bundle.name):
         result.errors.append("progress.json bundle_dir does not match current_canonical_bundle.")
     if progress.get("completeness_verdict") != "safe_to_publish":
         result.warnings.append("progress.json is not marked safe_to_publish.")
@@ -71,7 +71,9 @@ def validate_bundle(root: Path, manifest: dict[str, Any], *, export_dir: Path | 
             except Exception as exc:  # noqa: BLE001 - validation should report all possible errors.
                 result.errors.append(f"Could not count records for {rel_path}: {exc}")
                 continue
-            if actual is not None and actual != expected:
+            if actual is None:
+                result.errors.append(f"Missing record count for {rel_path}: manifest expects {expected}")
+            elif actual != expected:
                 result.errors.append(f"Record count mismatch for {rel_path}: manifest {expected}, actual {actual}")
         if entry.get("safe_to_upload"):
             for finding in scan_file(file_path, root=root):
@@ -86,6 +88,9 @@ def validate_bundle(root: Path, manifest: dict[str, Any], *, export_dir: Path | 
 
 
 def validate_export(root: Path, manifest: dict[str, Any], export_dir: Path, result: ValidationResult) -> None:
+    if export_dir.is_symlink():
+        result.errors.append("The export directory cannot be a symlink.")
+        return
     export_dir = export_dir.resolve()
     if not export_dir.exists():
         result.errors.append(f"Export directory does not exist: {export_dir}")
@@ -128,6 +133,21 @@ def validate_export(root: Path, manifest: dict[str, Any], export_dir: Path, resu
         result.errors.append("Export file_sha256 must cover every copied file and README.md exactly.")
         file_sha256 = {}
 
+    # A copy can match its own checksums but be out of date. Reuse the exporter's
+    # exact source-to-filename mapping, including disambiguated duplicate names.
+    current: dict[str, Path] = {}
+    try:
+        plan = plan_safe_pack(root, manifest, export_dir)
+    except (UnsafeExportError, OSError, RuntimeError) as exc:
+        # Path.resolve() raises RuntimeError for cyclic paths on Python 3.11–3.12.
+        result.errors.append(f"Cannot verify the current export plan: {exc}")
+    else:
+        current = {item.export_name: item.source for item in plan.files}
+        for name in sorted(set(copied_files) - current.keys()):
+            result.errors.append(f"Export includes a file no longer selected: {name}")
+        for name in sorted(current.keys() - set(copied_files)):
+            result.errors.append(f"Export lacks a currently selected file: {name}")
+
     for path in export_dir.iterdir():
         if path.is_symlink():
             result.errors.append(f"Symlinks are not allowed in export: {path.name}")
@@ -153,5 +173,8 @@ def validate_export(root: Path, manifest: dict[str, Any], export_dir: Path, resu
         ):
             result.errors.append(f"Export has invalid SHA-256 metadata for: {name}")
             continue
-        if sha256_file(path) != expected_hash.lower():
+        actual_hash = sha256_file(path)
+        if actual_hash != expected_hash.lower():
             result.errors.append(f"Export SHA-256 mismatch for: {name}")
+        elif name in current and sha256_file(current[name]) != actual_hash:
+            result.errors.append(f"Export differs from current source: {name}. Create a fresh export.")
