@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- Prepare a complete export before replacing existing files. Attempt rollback
+  on an interrupted replacement and retain the recovery folder if rollback fails.
+- Check `--no-clean` destinations during a dry run and state what would be replaced.
 - Check the selected files in an export against the current registry and source
   contents, including reports that changed without changing size.
 - Reject contradictory JSON record counts and report missing counts.

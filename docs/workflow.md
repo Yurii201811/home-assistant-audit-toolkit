@@ -42,14 +42,40 @@ ha-audit-toolkit export-safe \
   --output chatgpt_exports/home_assistant_audit_current
 ```
 
-The export is flat and current-only. Existing files in the output directory are
-cleared first unless `--no-clean` is used.
+The export is flat and current-only. By default, a successful export replaces
+**all entries** in the destination, including subdirectories. Use a dedicated
+folder. To keep unrelated entries, add `--no-clean` to both commands. Both modes
+replace matching files. A preview cannot guarantee free disk space or write
+access for a later run.
 
 The same safety preflight runs in both modes. It completes before the output is
 created or cleaned and blocks canonical-bundle escapes, raw evidence, missing
 safe sources, configured secret-pattern matches, and output paths that overlap
 source evidence. `--dry-run` prints each source-to-export filename mapping and
 writes nothing.
+
+A refresh needs space beside the output directory for a complete second copy.
+A new directory appears in one rename. When refreshing an existing directory,
+the exporter moves the old entries aside and installs the new manifest last.
+Use one writer at a time. Avoid reading, syncing or sharing the folder during
+replacement because the group of renames is not atomic.
+
+### Recover an interrupted export
+
+1. A failed copy or checksum write leaves the earlier folder untouched. After
+   an I/O error or Ctrl-C during replacement, the exporter attempts to restore
+   the original entries. Correct the cause and validate before sharing anything.
+2. If rollback fails, keep the output and the named `.ha-audit-export-*` sibling
+   private. A forced stop can also leave such a folder. The `previous/` folder
+   can contain original files, including unrelated material. The `ready/` folder
+   can contain an incomplete replacement. Preserve both folders and avoid
+   combining them with the destination.
+3. Rebuild from the original bundle and registry into a **new, empty location**.
+   Run validation with that path. Review any unrelated originals separately
+   before deciding what to keep.
+4. If the error says the new export was installed but temporary cleanup failed,
+   validate the output and inspect the named working folder separately. Never
+   share the temporary directory.
 
 ## Validate
 

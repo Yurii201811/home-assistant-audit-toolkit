@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -44,15 +45,6 @@ class ExportPlan:
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def clean_output(output: Path) -> None:
-    output.mkdir(parents=True, exist_ok=True)
-    for child in output.iterdir():
-        if child.is_file() or child.is_symlink():
-            child.unlink()
-        elif child.is_dir():
-            shutil.rmtree(child)
 
 
 def _relative_manifest_path(value: Any, *, field: str) -> Path:
@@ -152,7 +144,7 @@ def _preflight_preserved_output(plan: ExportPlan) -> None:
             raise UnsafeExportError(f"Export destination exists and is not a regular file: {name}")
 
 
-def plan_safe_pack(root: Path, manifest: dict[str, Any], output: Path) -> ExportPlan:
+def plan_safe_pack(root: Path, manifest: dict[str, Any], output: Path, *, clean: bool = True) -> ExportPlan:
     root = root.resolve()
     if not root.is_dir():
         raise UnsafeExportError(f"Audit root does not exist or is not a directory: {root}")
@@ -222,23 +214,92 @@ def plan_safe_pack(root: Path, manifest: dict[str, Any], output: Path) -> Export
             f"{locations}. Review or redact before exporting."
         )
 
-    return ExportPlan(
+    plan = ExportPlan(
         output=output,
         source_bundle=bundle_path.as_posix(),
         files=tuple(planned),
         skipped_files=tuple(skipped),
     )
+    if not clean:
+        _preflight_preserved_output(plan)
+    return plan
+
+
+class ExportRecoveryError(OSError):
+    """The previous files may still be needed for manual recovery."""
+
+
+def _manifest_last(path: Path) -> bool:
+    return path.name == "safe_export_manifest.json"
+
+
+def _install_export(plan: ExportPlan, ready: Path, *, clean: bool) -> None:
+    output = plan.output
+    if not output.exists():
+        ready.rename(output)
+        return
+
+    # Keep the existing directory and its permissions. In preserve mode only
+    # the exact destinations participate, even if unrelated items are large.
+    names = [f.export_name for f in plan.files] + ["README.md", "safe_export_manifest.json"]
+    if clean:
+        outgoing = list(output.iterdir())
+    else:
+        _preflight_preserved_output(plan)
+        outgoing = [output / name for name in names if (output / name).exists()]
+
+    previous = ready.parent / "previous"
+    previous.mkdir()
+    try:
+        # Remove the old manifest first. Install its replacement last.
+        for path in sorted(outgoing, key=_manifest_last, reverse=True):
+            path.rename(previous / path.name)
+        for name in names:
+            (ready / name).rename(output / name)
+    except BaseException:
+        # Handle Ctrl-C as well as ordinary I/O errors. The two directories
+        # record which renames finished even if interrupted just after a move.
+        try:
+            for name in reversed(names):
+                if not (ready / name).exists():
+                    (output / name).rename(ready / name)
+            for path in sorted(previous.iterdir(), key=_manifest_last):
+                path.rename(output / path.name)
+        except BaseException as error:
+            raise ExportRecoveryError(
+                f"Export interrupted and rollback incomplete. Keep {output} and {ready.parent} private. "
+                "Check previous/ for original files before retrying."
+            ) from error
+        raise
 
 
 def export_safe_pack(root: Path, manifest: dict[str, Any], output: Path, *, clean: bool = True) -> dict[str, Any]:
-    plan = plan_safe_pack(root, manifest, output)
-    output = plan.output
-    if clean:
-        clean_output(output)
-    else:
-        _preflight_preserved_output(plan)
-        output.mkdir(parents=True, exist_ok=True)
+    plan = plan_safe_pack(root, manifest, output, clean=clean)
+    plan.output.parent.mkdir(parents=True, exist_ok=True)
+    workspace = Path(tempfile.mkdtemp(prefix=".ha-audit-export-", dir=plan.output.parent))
+    keep_for_recovery = False
+    installed = False
+    try:
+        ready = workspace / "ready"
+        ready.mkdir()
+        result = _write_export(plan, ready)
+        _install_export(plan, ready, clean=clean)
+        installed = True
+        return result
+    except ExportRecoveryError:
+        # Never discard the last copy when the filesystem also refused rollback.
+        keep_for_recovery = True
+        raise
+    finally:
+        if not keep_for_recovery:
+            try:
+                shutil.rmtree(workspace)
+            except OSError as error:
+                state = "New export installed." if installed else "New export not installed."
+                raise OSError(f"{state} Could not remove private working files in {workspace}.") from error
 
+
+def _write_export(plan: ExportPlan, output: Path) -> dict[str, Any]:
     copied: list[str] = []
     for planned_file in plan.files:
         shutil.copy2(planned_file.source, output / planned_file.export_name)

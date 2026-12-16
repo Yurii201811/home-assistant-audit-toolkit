@@ -17,7 +17,7 @@ Home Assistant directly.
 ## Modules
 
 - `registry.py`: creates a source registry from a bundle.
-- `exporter.py`: copies only upload-safe files into a flat export directory.
+- `exporter.py` stages selected files, hashes and a README beside the destination. It installs the manifest last and attempts rollback if replacement fails.
 - `validator.py`: checks required files, JSON/CSV record counts, export
   structure and SHA-256 integrity, and possible secrets.
 - `secret_scan.py`: shared secret-pattern scanning.

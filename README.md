@@ -62,8 +62,14 @@ names, areas or other private details. **Review them before sharing.**
 
 ### 3. Create and verify a copy
 
-Use a dedicated output folder. By default, the export command clears existing files
-in that folder after preflight. The source bundle stays unchanged.
+**Use a dedicated folder.** A successful export replaces all existing entries there
+by default. The preview reports how many. Use `--no-clean` in both commands to
+keep unrelated files. Validation will still flag unexpected files before sharing.
+
+The tool prepares the copies, README and checksums in a private working folder
+before replacing anything. A failed copy leaves the old export intact. See
+[recovery after an interruption](docs/workflow.md#recover-an-interrupted-export)
+if the tool reports an incomplete rollback.
 
 ```bash
 ha-audit-toolkit export-safe \

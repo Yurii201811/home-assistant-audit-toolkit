@@ -21,8 +21,14 @@ def command_build_registry(args: argparse.Namespace) -> int:
 def command_export_safe(args: argparse.Namespace) -> int:
     manifest = read_json(args.manifest)
     if args.dry_run:
-        plan = plan_safe_pack(args.root, manifest, args.output)
+        plan = plan_safe_pack(args.root, manifest, args.output, clean=not args.no_clean)
         print("PASS safe export preflight")
+        if plan.output.is_dir():
+            if args.no_clean:
+                print("Would replace matching files only and keep unrelated entries.")
+            else:
+                count = sum(1 for _ in plan.output.iterdir())
+                print(f"Would replace all {count} existing entries in this output directory.")
         print(f"would copy {len(plan.files)} file(s) to {plan.output}")
         for planned_file in plan.files:
             print(f"- {planned_file.bundle_relative_path} -> {planned_file.export_name}")
@@ -72,7 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     export = sub.add_parser("export-safe", help="Create a flat upload-safe export pack.")
     export.add_argument("--root", type=Path, required=True)
     export.add_argument("--manifest", type=Path, required=True)
-    export.add_argument("--output", type=Path, required=True)
+    export.add_argument(
+        "--output", type=Path, required=True,
+        help="Dedicated export folder. A successful export replaces all entries unless --no-clean is set.",
+    )
     export.add_argument("--no-clean", action="store_true", help="Keep unrelated files already in the output directory.")
     export.add_argument(
         "--dry-run",
